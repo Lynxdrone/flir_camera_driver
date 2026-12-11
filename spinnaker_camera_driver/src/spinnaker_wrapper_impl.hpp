@@ -62,6 +62,7 @@ public:
   std::string setInt(const std::string & nodeName, int val, int * retVal);
   std::string setBool(const std::string & nodeName, bool val, bool * retVal);
   std::string execute(const std::string & nodeName);
+  std::string softwareTrigger();
   void setDebug(bool b) { debug_ = b; }
   void setComputeBrightness(bool b) { computeBrightness_ = b; }
   void setAcquisitionTimeout(double t) { acquisitionTimeout_ = static_cast<uint64_t>(t * 1e9); }
@@ -90,6 +91,7 @@ private:
   bool useIEEE1588_{false};
   pixel_format::PixelFormat pixelFormat_{pixel_format::INVALID};
   Spinnaker::GenApi::CFloatPtr exposureTimeNode_;
+  Spinnaker::GenApi::CCommandPtr triggerSoftwareNode_;  // cached for low latency
   bool keepRunning_{true};
   std::shared_ptr<std::thread> thread_;
   std::mutex statusMonitorMutex_;

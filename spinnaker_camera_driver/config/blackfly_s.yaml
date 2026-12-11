@@ -133,10 +133,10 @@ parameters:
   - name: trigger_source
     type: enum
     # valid values are "Line<0,1,2>", "UserOutput<0,1,2>", "Counter<0,1><Start/End>",
-    # "LogicBlock<0,1>
+    # "LogicBlock<0,1>", "Software"
     node: AcquisitionControl/TriggerSource
   - name: trigger_delay
-    # value >= 9
+    # value >= 9 (>= 24 on some models, e.g. BFS-U3-19S4)
     type: float
     node: AcquisitionControl/TriggerDelay
   - name: trigger_overlap

@@ -69,6 +69,8 @@ public:
   }
   const std::string & getName() const { return (name_); }
   const std::string & getPrefix() const { return (prefix_); }
+  // fire a software trigger. Camera must be streaming with TriggerSource=Software.
+  bool softwareTrigger();
 
   bool configure();    // corresponds to lifecycle configure
   bool activate();     // corresponds to lifecycle activate

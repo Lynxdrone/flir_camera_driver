@@ -22,8 +22,22 @@ static rclcpp::Logger get_logger() { return (rclcpp::get_logger("cam_sync")); }
 namespace spinnaker_synchronized_camera_driver
 {
 bool TimeKeeper::getTimeStamp(
-  uint64_t hostTime, uint64_t, uint64_t frameId, size_t ninc, uint64_t * frameTime)
+  uint64_t hostTime, uint64_t imageTime, uint64_t frameId, size_t ninc, uint64_t * frameTime)
 {
+  if (driver_->isSoftwareTriggered()) {
+    if (lastHostTime_ != 0) {
+      const int64_t gap = frameId - lastFrameId_;
+      numFramesDropped_ += std::max<int64_t>(0, gap - 1);
+    }
+    lastFrameId_ = frameId;
+    lastHostTime_ = hostTime;
+    numFramesIncomplete_ += ninc;
+    const bool gotTime = driver_->updateSoftwareTriggered(index_, hostTime, imageTime, frameTime);
+    if (gotTime) {
+      updateStatistics(hostTime, *frameTime);
+    }
+    return (gotTime);
+  }
   if (lastHostTime_ == 0) {
     lastFrameId_ = frameId;
     lastHostTime_ = hostTime;
@@ -43,20 +57,7 @@ bool TimeKeeper::getTimeStamp(
     const double dt = dt64 * 1e-9 / static_cast<double>(gap);
     const bool gotTime = driver_->update(index_, hostTime, dt, frameTime);
     if (gotTime) {
-      const double offset =
-        (static_cast<int64_t>(hostTime) - static_cast<int64_t>(*frameTime)) * 1e-9;
-      offsetSum_ += offset;
-      // running variance is computed following this reference:
-      // https://www.johndcook.com/blog/standard_deviation/
-      if (numOffset_ == 0) {
-        M_ = offset;
-        S_ = 0;
-      } else {
-        const double M_km1 = M_;
-        M_ += (offset - M_) / static_cast<double>(numOffset_ + 1);
-        S_ += (offset - M_km1) * (offset - M_);
-      }
-      numOffset_++;
+      updateStatistics(hostTime, *frameTime);
     }
     return (gotTime);
   } else {
@@ -66,6 +67,23 @@ bool TimeKeeper::getTimeStamp(
   }
   *frameTime = hostTime;
   return (false);
+}
+
+void TimeKeeper::updateStatistics(uint64_t hostTime, uint64_t frameTime)
+{
+  const double offset = (static_cast<int64_t>(hostTime) - static_cast<int64_t>(frameTime)) * 1e-9;
+  offsetSum_ += offset;
+  // running variance is computed following this reference:
+  // https://www.johndcook.com/blog/standard_deviation/
+  if (numOffset_ == 0) {
+    M_ = offset;
+    S_ = 0;
+  } else {
+    const double M_km1 = M_;
+    M_ += (offset - M_) / static_cast<double>(numOffset_ + 1);
+    S_ += (offset - M_km1) * (offset - M_);
+  }
+  numOffset_++;
 }
 
 void TimeKeeper::clearStatistics()

@@ -111,6 +111,15 @@ std::string SpinnakerWrapper::execute(const std::string & nodeName)
   }
 }
 
+std::string SpinnakerWrapper::softwareTrigger()
+{
+  try {
+    return (wrapperImpl_->softwareTrigger());
+  } catch (const Spinnaker::Exception & e) {
+    throw SpinnakerWrapper::Exception(e.what());
+  }
+}
+
 void SpinnakerWrapper::setComputeBrightness(bool b) { wrapperImpl_->setComputeBrightness(b); }
 
 void SpinnakerWrapper::setAcquisitionTimeout(double t) { wrapperImpl_->setAcquisitionTimeout(t); }

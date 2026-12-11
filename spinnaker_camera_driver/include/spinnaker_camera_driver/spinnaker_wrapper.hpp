@@ -84,6 +84,9 @@ public:
   std::string setBool(const std::string & nodeName, bool val, bool * retVal);
   std::string setInt(const std::string & nodeName, int val, int * retVal);
   std::string execute(const std::string & nodeName);
+  /// Execute the TriggerSoftware command (camera must have TriggerSource=Software).
+  /// Returns "OK" on success, otherwise an error message.
+  std::string softwareTrigger();
 
 private:
   // ----- variables --

@@ -285,6 +285,26 @@ std::string SpinnakerWrapperImpl::execute(const std::string & nn)
   return ("OK");
 }
 
+std::string SpinnakerWrapperImpl::softwareTrigger()
+{
+  Lock lock(cameraMutex_);
+  if (!camera_ || !cameraRunning_) {
+    return ("camera not running!");
+  }
+  if (!triggerSoftwareNode_) {
+    // look up node only once, the GenICam node tree walk is slow
+    triggerSoftwareNode_ = camera_->GetNodeMap().GetNode("TriggerSoftware");
+  }
+  if (!is_available(triggerSoftwareNode_)) {
+    return ("node TriggerSoftware not available!");
+  }
+  if (!is_writable(triggerSoftwareNode_)) {
+    return ("node TriggerSoftware not writable (TriggerSource must be Software)");
+  }
+  triggerSoftwareNode_->Execute();
+  return ("OK");
+}
+
 static int int_ceil(size_t x, int y)
 {
   // compute the integer ceil(x / y)
@@ -463,6 +483,7 @@ bool SpinnakerWrapperImpl::deInitCamera()
   if (!camera_) {
     return (false);
   }
+  triggerSoftwareNode_ = nullptr;
   camera_->DeInit();
   return (true);
 }

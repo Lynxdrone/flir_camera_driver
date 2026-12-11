@@ -50,6 +50,7 @@ public:
   void clearStatistics();
 
 private:
+  void updateStatistics(uint64_t hostTime, uint64_t frameTime);
   size_t index_;
   std::string name_;
   SynchronizedCameraDriver * driver_{nullptr};

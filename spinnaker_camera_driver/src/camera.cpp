@@ -614,6 +614,24 @@ bool Camera::execute(const std::string & nodeName)
   return true;
 }
 
+bool Camera::softwareTrigger()
+{
+  if (!wrapper_ || !cameraStreaming_) {
+    return (false);
+  }
+  try {
+    const std::string msg = wrapper_->softwareTrigger();
+    if (msg != "OK") {
+      LOG_WARN("software trigger failed: " << msg);
+      return (false);
+    }
+  } catch (const std::exception & e) {
+    LOG_WARN("software trigger failed: " << e.what());
+    return (false);
+  }
+  return (true);
+}
+
 void Camera::setParameter(const NodeInfo & ni, const rclcpp::Parameter & p)
 {
   switch (ni.type) {

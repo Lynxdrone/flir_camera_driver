@@ -16,6 +16,9 @@
 #ifndef SPINNAKER_SYNCHRONIZED_CAMERA_DRIVER__SYNCHRONIZED_CAMERA_DRIVER_HPP_
 #define SPINNAKER_SYNCHRONIZED_CAMERA_DRIVER__SYNCHRONIZED_CAMERA_DRIVER_HPP_
 
+#include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <image_transport/image_transport.hpp>
 #include <map>
 #include <memory>
@@ -43,6 +46,10 @@ public:
   explicit SynchronizedCameraDriver(const rclcpp::NodeOptions & options);
   ~SynchronizedCameraDriver();
   bool update(size_t idx, uint64_t hostTime, double dt, uint64_t * frameTime);
+  // ---- software trigger mode
+  bool isSoftwareTriggered() const { return (softwareTriggerRate_ > 0); }
+  bool updateSoftwareTriggered(
+    size_t idx, uint64_t hostTime, uint64_t imageTime, uint64_t * frameTime);
 
 #ifdef IMAGE_TRANSPORT_SUPPORTS_LIFECYCLE_NODE
 protected:
@@ -66,9 +73,30 @@ private:
   bool deactivate();
   bool deconfigure();
   void shutdown();
+  void startTriggerThread();
+  void stopTriggerThread();
+  void triggerLoop();
+  void fireTrigger();
+  bool allCamerasSynced() const;
+  // ----- software trigger types
+  struct Trigger
+  {
+    uint64_t seq{0};
+    uint64_t stamp{0};               // header stamp assigned to all frames of this trigger
+    std::vector<uint64_t> camTime;  // host time when the trigger was sent to camera i
+  };
+  struct CamSync
+  {
+    bool synced{false};
+    int64_t offset{0};  // camera clock - host clock [ns]
+    uint64_t lastSeq{0};
+    size_t numFail{0};
+  };
+  enum class SyncState { DRAIN, WAIT_FIRST, RUNNING };
   // ----- variables --
   std::shared_ptr<ImageTransport> imageTransport_;
   std::map<const std::string, std::shared_ptr<spinnaker_camera_driver::Camera>> cameras_;
+  std::vector<std::shared_ptr<spinnaker_camera_driver::Camera>> cameraVec_;  // in index order
   std::vector<std::shared_ptr<CameraInfoManager>> infoManagers_;
   std::vector<std::shared_ptr<TimeKeeper>> timeKeepers_;
   rclcpp::TimerBase::SharedPtr statusTimer_;
@@ -80,6 +108,19 @@ private:
   std::unordered_map<std::string, std::shared_ptr<spinnaker_camera_driver::ExposureController>>
     exposureControllers_;
   rclcpp::TimerBase::SharedPtr timer_;
+  // ----- software trigger
+  double softwareTriggerRate_{0};  // [Hz], <= 0 means: external (hardware) trigger
+  int64_t triggerTimeOffset_{0};   // [ns] added to the trigger time to form the header stamp
+  std::shared_ptr<std::thread> triggerThread_;
+  std::atomic<bool> keepTriggering_{false};
+  std::mutex triggerMutex_;
+  std::condition_variable triggerCv_;
+  std::deque<Trigger> triggers_;
+  std::vector<CamSync> camSync_;
+  SyncState syncState_{SyncState::DRAIN};
+  bool needSync_{true};
+  uint64_t triggerSeq_{0};
+  size_t numTriggerFailures_{0};
 };
 }  // namespace spinnaker_synchronized_camera_driver
 #endif  // SPINNAKER_SYNCHRONIZED_CAMERA_DRIVER__SYNCHRONIZED_CAMERA_DRIVER_HPP_
