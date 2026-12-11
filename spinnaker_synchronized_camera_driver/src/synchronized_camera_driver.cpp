@@ -13,7 +13,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <image_transport/image_transport.hpp>
 #include <rclcpp/node_options.hpp>
@@ -174,6 +176,26 @@ void SynchronizedCameraDriver::printStatus()
     LOG_INFO_FMT(
       "------ software trigger: %10.3f Hz, trigger failures: %zu", 1.0 / dt, numTriggerFailures_);
     numTriggerFailures_ = 0;
+    {
+      std::unique_lock<std::mutex> lock(triggerMutex_);
+      if (trigCount_ > 0) {
+        std::string cmdStr;
+        for (size_t i = 0; i < trigCmdSum_.size() && i < cameraVec_.size(); i++) {
+          char buf[128];
+          snprintf(
+            buf, sizeof(buf), " %s %.3f/%.3f", cameraVec_[i]->getName().c_str(),
+            trigCmdSum_[i] / trigCount_ * 1e-6, trigCmdMax_[i] * 1e-6);
+          cmdStr += buf;
+        }
+        LOG_INFO_FMT(
+          "trigger command [ms] mean/max:%s, first->last camera %.3f/%.3f", cmdStr.c_str(),
+          trigSpreadSum_ / trigCount_ * 1e-6, trigSpreadMax_ * 1e-6);
+      }
+      std::fill(trigCmdSum_.begin(), trigCmdSum_.end(), 0);
+      std::fill(trigCmdMax_.begin(), trigCmdMax_.end(), 0);
+      trigSpreadSum_ = trigSpreadMax_ = 0;
+      trigCount_ = 0;
+    }
     LOG_INFO_FMT("%-16s %4s %4s %11s %11s", "camera", "drop", "icmp", "latency", "jitter");
     for (auto & tk : tki) {
       LOG_INFO_FMT(
@@ -345,6 +367,7 @@ void SynchronizedCameraDriver::fireTrigger()
 {
   Trigger tr;
   tr.camTime.resize(cameraVec_.size(), 0);
+  std::vector<double> cmd(cameraVec_.size(), 0);
   double sum = 0;
   for (size_t i = 0; i < cameraVec_.size(); i++) {
     const uint64_t t0 = hostTimeNow();
@@ -352,11 +375,24 @@ void SynchronizedCameraDriver::fireTrigger()
       numTriggerFailures_++;
     }
     const uint64_t t1 = hostTimeNow();
+    cmd[i] = static_cast<double>(t1 - t0);
     tr.camTime[i] = t0 + (t1 - t0) / 2;  // command arrives roughly half way
     sum += static_cast<double>(tr.camTime[i] - tr.camTime[0]);
   }
   tr.stamp = tr.camTime[0] + static_cast<int64_t>(sum / cameraVec_.size()) + triggerTimeOffset_;
   std::unique_lock<std::mutex> lock(triggerMutex_);
+  if (trigCmdSum_.size() != cmd.size()) {
+    trigCmdSum_.assign(cmd.size(), 0);
+    trigCmdMax_.assign(cmd.size(), 0);
+  }
+  for (size_t i = 0; i < cmd.size(); i++) {
+    trigCmdSum_[i] += cmd[i];
+    trigCmdMax_[i] = std::max(trigCmdMax_[i], cmd[i]);
+  }
+  const double spread = static_cast<double>(tr.camTime.back() - tr.camTime.front());
+  trigSpreadSum_ += spread;
+  trigSpreadMax_ = std::max(trigSpreadMax_, spread);
+  trigCount_++;
   tr.seq = ++triggerSeq_;
   triggers_.push_back(tr);
   while (triggers_.size() > 64) {

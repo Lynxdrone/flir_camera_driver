@@ -38,6 +38,13 @@ camera_params = {
     'quiet': True,
     'compute_brightness': True,
     'dump_node_map': False,
+    # 2x2 binning: 1616x1240 -> 808x620 (full field of view, 4x less data)
+    'binning_x': 2,
+    'binning_y': 2,
+    'image_width': 808,
+    'image_height': 620,
+    'offset_x': 0,
+    'offset_y': 0,
     'gain_auto': 'Off',
     'gain': 0,
     # keep exposure fixed: then the camera/IMU time offset is constant
@@ -133,7 +140,7 @@ def generate_launch_description():
             ),
             LaunchArg(
                 'frame_rate',
-                default_value='50.0',
+                default_value='60.0',
                 description='software trigger rate [Hz], use an integer divisor of the IMU rate',
             ),
             LaunchArg(

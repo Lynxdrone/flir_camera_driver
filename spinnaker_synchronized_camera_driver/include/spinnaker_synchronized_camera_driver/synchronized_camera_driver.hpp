@@ -121,6 +121,10 @@ private:
   bool needSync_{true};
   uint64_t triggerSeq_{0};
   size_t numTriggerFailures_{0};
+  // trigger command timing statistics (protected by triggerMutex_)
+  std::vector<double> trigCmdSum_, trigCmdMax_;  // per camera, [ns]
+  double trigSpreadSum_{0}, trigSpreadMax_{0};   // first to last camera, [ns]
+  size_t trigCount_{0};
 };
 }  // namespace spinnaker_synchronized_camera_driver
 #endif  // SPINNAKER_SYNCHRONIZED_CAMERA_DRIVER__SYNCHRONIZED_CAMERA_DRIVER_HPP_
