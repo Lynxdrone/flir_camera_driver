@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
+#include <rclcpp/version.h>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <spinnaker_camera_driver/diagnostic_levels.hpp>
@@ -82,6 +83,8 @@ private:
   {
     enum NodeType { INVALID, ENUM, FLOAT, INT, BOOL, COMMAND };
     explicit NodeInfo(const std::string & n, const std::string & nodeType);
+    // optional [min, max] range (step 0: any value), shown as slider by rqt_reconfigure
+    void setRange(double minVal, double maxVal, double step);
     std::string name;
     NodeType type{INVALID};
     rcl_interfaces::msg::ParameterDescriptor descriptor;
@@ -92,7 +95,7 @@ private:
   bool startStreaming();
   bool stopStreaming();
   void createCameraParameters();
-  void setParameter(const NodeInfo & ni, const rclcpp::Parameter & p);
+  bool setParameter(const NodeInfo & ni, const rclcpp::Parameter & p);
   bool setEnum(const std::string & nodeName, const std::string & v = "");
   bool setDouble(const std::string & nodeName, double v);
   bool setInt(const std::string & nodeName, int v);
@@ -116,6 +119,9 @@ private:
 
   rcl_interfaces::msg::SetParametersResult parameterChanged(
     const std::vector<rclcpp::Parameter> & params);
+  // value of the type the parameter definition file gives (int -> float, bool -> "On"/"Off")
+  bool normalizeParameter(rclcpp::Parameter * p) const;
+  void normalizeParameters(std::vector<rclcpp::Parameter> & params) const;
   void controlCallback(const flir_camera_msgs::msg::CameraControl::UniquePtr msg);
   void updateStatus();
   void checkSubscriptions();
@@ -144,10 +150,18 @@ private:
 
   void safe_declare(
     const std::string & name, const rclcpp::ParameterValue & pv,
-    const rcl_interfaces::msg::ParameterDescriptor & desc)
+    const rcl_interfaces::msg::ParameterDescriptor & desc, bool ignoreOverride = false)
   {
     try {
-      node_parameters_interface_->declare_parameter(name, pv, desc, false);
+      node_parameters_interface_->declare_parameter(name, pv, desc, ignoreOverride);
+    } catch (rclcpp::exceptions::InvalidParameterValueException & e) {
+      // value outside the range of the parameter definition file: keep the value, drop the range
+      RCLCPP_WARN_STREAM(
+        get_logger(), "param " << name << " outside its range, declared without range: " << e.what());
+      auto d = desc;
+      d.floating_point_range.clear();
+      d.integer_range.clear();
+      node_parameters_interface_->declare_parameter(name, pv, d, ignoreOverride);
     } catch (rclcpp::exceptions::InvalidParameterTypeException & e) {
       RCLCPP_WARN_STREAM(
         get_logger(), "overwriting bad param with default: " + std::string(e.what()));
@@ -191,6 +205,7 @@ private:
   bool dumpNodeMap_{false};
   bool debug_{false};
   bool quiet_{false};
+  bool parametersDeclared_{false};  // false: startup, camera refusals only logged
   bool computeBrightness_{false};
   double acquisitionTimeout_{3.0};
   bool adjustTimeStamp_{false};
@@ -209,6 +224,9 @@ private:
   sensor_msgs::msg::CameraInfo cameraInfoMsg_;
   flir_camera_msgs::msg::ImageMetaData metaMsg_;
   rclcpp::Node::OnSetParametersCallbackHandle::SharedPtr callbackHandle_;  // keep alive callbacks
+#if RCLCPP_VERSION_GTE(21, 0, 0)  // pre-set callbacks exist since Iron
+  rclcpp::node_interfaces::PreSetParametersCallbackHandle::SharedPtr preSetCallbackHandle_;
+#endif
   rclcpp::TimerBase::SharedPtr statusTimer_;
   rclcpp::TimerBase::SharedPtr checkSubscriptionsTimer_;
   bool cameraStreaming_{false};

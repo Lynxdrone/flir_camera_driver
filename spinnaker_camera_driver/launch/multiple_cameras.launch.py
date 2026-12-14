@@ -23,6 +23,12 @@
 #
 # Topics: /<driver_name>/<cam_name>/image_raw, e.g. /stereo/blackfly_left/image_raw
 #
+# Live tuning (rqt_reconfigure on /<driver_name>, or ros2 param set), per camera, e.g.
+#   ros2 param set /stereo blackfly_left.exposure_time 5000.0
+# or flir_camera_msgs/CameraControl on /<driver_name>/<cam_name>/control (exposure [us], gain [dB]).
+# Ranges come from config/<cam_type>.yaml; values the camera refuses are rejected.
+# Changing the exposure moves the mid-exposure time: re-check time_offset.
+#
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument as LaunchArg
@@ -45,12 +51,17 @@ camera_params = {
     'image_height': 620,
     'offset_x': 0,
     'offset_y': 0,
+    # floats (not ints) for float nodes: rqt_reconfigure then shows a float slider
     'gain_auto': 'Off',
-    'gain': 0,
+    'gain': 0.0,
     # keep exposure fixed: then the camera/IMU time offset is constant
     # and can be calibrated (e.g. Kalibr / Basalt timeshift_cam_imu)
     'exposure_auto': 'Off',
-    'exposure_time': 9000,
+    'exposure_time': 9000.0,
+    # limits used when exposure_auto is set to 'Continuous' at runtime (upper: see make_parameters)
+    'auto_exposure_time_lower_limit': 100.0,
+    # /<driver_name>/<cam_name>/control topic (flir_camera_msgs/CameraControl)
+    'enable_external_control': True,
     'line2_selector': 'Line2',
     'line2_v33enable': False,
     'line3_selector': 'Line3',
@@ -82,9 +93,12 @@ def make_parameters(context):
         serial = LaunchConfig(f'cam_{i}_serial').perform(context).strip('\'"')
         cams.append((name, cam_type, serial))
 
+    frame_rate = float(LaunchConfig('frame_rate').perform(context))
+    # auto exposure must leave time between triggers: 80 % of the period, within the config range
+    auto_exposure_upper = min(0.8e6 / frame_rate, 30000.0) if frame_rate > 0 else 15000.0
     params = {
         'cameras': [c[0] for c in cams],
-        'software_trigger_rate': float(LaunchConfig('frame_rate').perform(context)),
+        'software_trigger_rate': frame_rate,
         'software_trigger_time_offset': float(LaunchConfig('time_offset').perform(context)),
     }
     for name, cam_type, serial in cams:
@@ -92,6 +106,7 @@ def make_parameters(context):
             [FindPackageShare('spinnaker_camera_driver'), 'config', cam_type + '.yaml']
         ).perform(context)
         params.update({name + '.' + k: v for k, v in camera_params.items()})
+        params[name + '.auto_exposure_time_upper_limit'] = auto_exposure_upper
         params[name + '.parameter_file'] = parameter_file
         params[name + '.serial_number'] = serial
         params[name + '.frame_id'] = name

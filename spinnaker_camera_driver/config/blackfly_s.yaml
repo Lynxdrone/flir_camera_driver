@@ -63,6 +63,9 @@ parameters:
   - name: gain
     type: float
     node: AnalogControl/Gain
+    # optional min/max (and step): range of the ROS parameter, slider in rqt_reconfigure
+    min: 0.0   # [dB]
+    max: 47.0
   #
   # -------- device link throughput limiting
   #
@@ -116,6 +119,9 @@ parameters:
   - name: exposure_time
     type: float
     node: AcquisitionControl/ExposureTime
+    # [us]. With a trigger, keep it below the trigger period (20000 us at 50 Hz)
+    min: 20.0
+    max: 30000.0
   - name: frame_rate_enable
     type: bool
     node: AcquisitionControl/AcquisitionFrameRateEnable
@@ -187,9 +193,13 @@ parameters:
   - name: auto_exposure_time_lower_limit
     type: float
     node: AutoAlgorithmControl/AutoExposureExposureTimeLowerLimit
+    min: 20.0   # [us]
+    max: 30000.0
   - name: auto_exposure_time_upper_limit
     type: float
     node: AutoAlgorithmControl/AutoExposureExposureTimeUpperLimit
+    min: 20.0   # [us]
+    max: 30000.0
   #
   # ------- stream layer
   #

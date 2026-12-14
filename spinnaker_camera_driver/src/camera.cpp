@@ -111,6 +111,23 @@ Camera::NodeInfo::NodeInfo(const std::string & n, const std::string & nodeType) 
     descriptor = make_desc(n, rclcpp::ParameterType::PARAMETER_NOT_SET);
   }
 }
+void Camera::NodeInfo::setRange(double minVal, double maxVal, double step)
+{
+  if (type == FLOAT) {
+    rcl_interfaces::msg::FloatingPointRange r;
+    r.from_value = minVal;
+    r.to_value = maxVal;
+    r.step = step;
+    descriptor.floating_point_range = {r};
+  } else if (type == INT) {
+    rcl_interfaces::msg::IntegerRange r;
+    r.from_value = static_cast<int64_t>(minVal);
+    r.to_value = static_cast<int64_t>(maxVal);
+    r.step = static_cast<uint64_t>(step);
+    descriptor.integer_range = {r};
+  }
+}
+
 Camera::Camera(
   const std::shared_ptr<rclcpp::node_interfaces::NodeBaseInterface> & bi,
   const std::shared_ptr<rclcpp::node_interfaces::NodeParametersInterface> & pi,
@@ -476,6 +493,13 @@ void Camera::readParameters()
   enableExternalControl_ = safe_declare<bool>(prefix_ + "enable_external_control", false);
   callbackHandle_ = node_parameters_interface_->add_on_set_parameters_callback(
     std::bind(&Camera::parameterChanged, this, std::placeholders::_1));
+#if RCLCPP_VERSION_GTE(21, 0, 0)
+  // Runtime sets (ros2 param set, rqt_reconfigure): keep the parameter type of the definition
+  // file, so a float parameter stays a float (with its range, rqt slider) when set to 6000, and
+  // "ros2 param set ... exposure_auto Off" (YAML parses Off as false) sends "Off" to the camera.
+  preSetCallbackHandle_ = node_parameters_interface_->add_pre_set_parameters_callback(
+    std::bind(&Camera::normalizeParameters, this, std::placeholders::_1));
+#endif
   cameraInfoURL_ = safe_declare<std::string>(prefix_ + "camerainfo_url", "");
 }
 
@@ -506,8 +530,12 @@ bool Camera::readParameterDefinitionFile()
       continue;
     }
     const std::string pname = prefix_ + p["name"].as<std::string>();
-    parameterMap_.insert(
-      {pname, NodeInfo(p["node"].as<std::string>(), p["type"].as<std::string>())});
+    NodeInfo ni(p["node"].as<std::string>(), p["type"].as<std::string>());
+    if (p["min"] && p["max"]) {
+      ni.setRange(
+        p["min"].as<double>(), p["max"].as<double>(), p["step"] ? p["step"].as<double>() : 0.0);
+    }
+    parameterMap_.insert({pname, ni});
     parameterList_.push_back(pname);
   }
   return (true);
@@ -515,13 +543,27 @@ bool Camera::readParameterDefinitionFile()
 
 void Camera::createCameraParameters()
 {
+  parametersDeclared_ = false;
+  const auto & overrides = node_parameters_interface_->get_parameter_overrides();
   for (const auto & name : parameterList_) {
     const auto it = parameterMap_.find(name);
     if (it != parameterMap_.end()) {
       const auto & ni = it->second;  // should always succeed
-      safe_declare(name, rclcpp::ParameterValue(), ni.descriptor);
+      const auto ov = overrides.find(name);
+      rclcpp::Parameter p;
+      if (ov != overrides.end()) {
+        p = rclcpp::Parameter(name, ov->second);
+      }
+      if (ov != overrides.end() && normalizeParameter(&p)) {
+        // e.g. exposure_time: 9000 (int) declared as double, else rqt_reconfigure shows an
+        // integer editor without the float range; exposure_auto: Off (YAML bool) as "Off"
+        safe_declare(name, p.get_parameter_value(), ni.descriptor, true);
+      } else {
+        safe_declare(name, rclcpp::ParameterValue(), ni.descriptor);
+      }
     }
   }
+  parametersDeclared_ = true;
 }
 
 bool Camera::setEnum(const std::string & nodeName, const std::string & v)
@@ -632,49 +674,70 @@ bool Camera::softwareTrigger()
   return (true);
 }
 
-void Camera::setParameter(const NodeInfo & ni, const rclcpp::Parameter & p)
+bool Camera::setParameter(const NodeInfo & ni, const rclcpp::Parameter & p)
 {
   switch (ni.type) {
     case NodeInfo::ENUM: {
       std::string s = p.value_to_string();
       // remove quotes
       s.erase(remove(s.begin(), s.end(), '\"'), s.end());
-      setEnum(ni.name, s);
-      break;
+      return (setEnum(ni.name, s));
     }
     case NodeInfo::FLOAT: {
       auto bd = get_double_int_param(p);
       if (bd.first) {
-        setDouble(ni.name, bd.second);
-      } else {
-        LOG_WARN("bad non-float " << p.get_name() << " type: " << p.get_type());
+        return (setDouble(ni.name, bd.second));
       }
-      break;
+      LOG_WARN("bad non-float " << p.get_name() << " type: " << p.get_type());
+      return (false);
     }
     case NodeInfo::INT: {
       auto bd = get_double_int_param(p);
       if (bd.first) {
-        setInt(ni.name, bd.second);
-      } else {
-        LOG_WARN("bad non-int " << p.get_name() << " type: " << p.get_type());
+        return (setInt(ni.name, bd.second));
       }
-      break;
+      LOG_WARN("bad non-int " << p.get_name() << " type: " << p.get_type());
+      return (false);
     }
     case NodeInfo::BOOL: {
       auto bb = get_bool_int_param(p);
       if (bb.first) {
-        setBool(ni.name, bb.second);
-      } else {
-        LOG_WARN("bad non-bool " << p.get_name() << " type: " << p.get_type());
+        return (setBool(ni.name, bb.second));
       }
-      break;
+      LOG_WARN("bad non-bool " << p.get_name() << " type: " << p.get_type());
+      return (false);
     }
     case NodeInfo::COMMAND: {
-      execute(ni.name);
-      break;
+      return (execute(ni.name));
     }
     default:
       LOG_WARN("invalid node type in map: " << ni.type);
+  }
+  return (false);
+}
+
+bool Camera::normalizeParameter(rclcpp::Parameter * p) const
+{
+  const auto it = parameterMap_.find(p->get_name());
+  if (it == parameterMap_.end()) {
+    return (false);
+  }
+  const auto type = it->second.type;
+  if (type == NodeInfo::FLOAT && p->get_type() == rclcpp::PARAMETER_INTEGER) {
+    *p = rclcpp::Parameter(p->get_name(), static_cast<double>(p->as_int()));
+    return (true);
+  }
+  if (type == NodeInfo::ENUM && p->get_type() == rclcpp::PARAMETER_BOOL) {
+    *p = rclcpp::Parameter(p->get_name(), std::string(p->as_bool() ? "On" : "Off"));
+    return (true);
+  }
+  return (false);
+}
+
+void Camera::normalizeParameters(std::vector<rclcpp::Parameter> & params) const
+{
+  for (auto & p : params) {
+    normalizeParameter(&p);
   }
 }
 
@@ -694,10 +757,22 @@ rcl_interfaces::msg::SetParametersResult Camera::parameterChanged(
     if (p.get_type() == rclcpp::PARAMETER_NOT_SET) {
       continue;
     }
+    bool ok(false);
+    std::string why = "camera refused the value (see driver log)";
     try {
-      setParameter(ni, p);
-    } catch (const spinnaker_camera_driver::SpinnakerWrapper::Exception & e) {
-      LOG_WARN("param " << p.get_name() << " " << e.what());
+      ok = setParameter(ni, p);
+    } catch (const std::exception & e) {
+      // e.g. Spinnaker exception for a value out of the camera's range
+      why = e.what();
+      LOG_WARN("param " << p.get_name() << " " << why);
+    }
+    // At runtime (rqt_reconfigure, ros2 param set) reject what the camera did not take, so the
+    // parameter keeps showing the camera's value. At startup only log it, as before.
+    if (!ok && parametersDeclared_) {
+      rcl_interfaces::msg::SetParametersResult res;
+      res.successful = false;
+      res.reason = p.get_name() + ": " + why;
+      return (res);
     }
   }
   rcl_interfaces::msg::SetParametersResult res;
@@ -710,40 +785,37 @@ void Camera::controlCallback(const flir_camera_msgs::msg::CameraControl::UniqueP
 {
   const uint32_t et = msg->exposure_time;
   const float gain = msg->gain;
-  bool logTime(false);
-  bool logGain(false);
-  try {
-    if (et > 0 && et != currentExposureTime_) {
-      const auto it = parameterMap_.find(prefix_ + "exposure_time");
-      if (it != parameterMap_.end()) {
-        const auto & ni = it->second;
-        setDouble(ni.name, et);
-        currentExposureTime_ = et;
-        logTime = true;
-      } else {
-        LOG_WARN("no node name defined for exposure_time, check .cfg file!");
-      }
-    }
-    if (gain > std::numeric_limits<float>::lowest() && gain != currentGain_) {
-      const auto it = parameterMap_.find(prefix_ + "gain");
-      if (it != parameterMap_.end()) {
-        const auto & ni = it->second;
-        setDouble(ni.name, gain);
-        currentGain_ = gain;
-        logGain = true;
-      } else {
-        LOG_WARN("no node name defined for exposure_time, check .cfg file!");
-      }
-    }
-  } catch (const spinnaker_camera_driver::SpinnakerWrapper::Exception & e) {
-    LOG_WARN("failed to control: " << e.what());
+  // Set through the ROS parameters (not straight on the camera): same range check and camera
+  // write as ros2 param set, and the parameters (rqt_reconfigure) show the value in use.
+  std::vector<rclcpp::Parameter> params;
+  if (et > 0 && et != currentExposureTime_) {
+    params.emplace_back(prefix_ + "exposure_time", static_cast<double>(et));
   }
-
-  if (logTime) {
-    LOG_INFO("changed exposure time to " << et << "us");
+  if (gain > std::numeric_limits<float>::lowest() && gain != currentGain_) {
+    params.emplace_back(prefix_ + "gain", static_cast<double>(gain));
   }
-  if (logGain) {
-    LOG_INFO("changed gain to " << gain << "db");
+  for (const auto & p : params) {
+    if (parameterMap_.find(p.get_name()) == parameterMap_.end()) {
+      LOG_WARN("no node name defined for " << p.get_name() << ", check .cfg file!");
+      continue;
+    }
+    try {
+      const auto res = node_parameters_interface_->set_parameters({p});
+      if (res.empty() || !res[0].successful) {
+        LOG_WARN("failed to control: " << (res.empty() ? std::string("no result") : res[0].reason));
+        continue;
+      }
+    } catch (const std::exception & e) {
+      LOG_WARN("failed to control " << p.get_name() << ": " << e.what());
+      continue;
+    }
+    if (p.get_name() == prefix_ + "exposure_time") {
+      currentExposureTime_ = et;
+      LOG_INFO("changed exposure time to " << et << "us");
+    } else {
+      currentGain_ = gain;
+      LOG_INFO("changed gain to " << gain << "db");
+    }
   }
 }
 

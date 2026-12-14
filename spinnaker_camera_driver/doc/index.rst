@@ -423,6 +423,27 @@ valid enum strings in the configuration file, e.g.:
        type: enum
        node: DigitalIOControl/LineMode
 
+Float and integer parameters can have an optional range (``min`` and
+``max``, optionally ``step``; no step means any value in the range). The
+ROS parameter then rejects values outside of it, and ``rqt_reconfigure``
+shows a slider:
+
+::
+
+     - name: exposure_time
+       type: float
+       node: AcquisitionControl/ExposureTime
+       min: 20.0
+       max: 30000.0
+
+Values changed at runtime (``ros2 param set``, ``rqt_reconfigure``, or
+the ``control`` topic) that the camera refuses are rejected and the
+parameter keeps its previous value. At startup they are only logged.
+Integers given for float parameters are converted to floats, and on
+ROS 2 Iron and newer ``true``/``false`` given for enums become
+``On``/``Off`` (``ros2 param set`` reads an unquoted ``Off`` as YAML
+``false``).
+
 The hard part is often finding the node name, in the last example
 ``"DigitalIOControl/LineMode"``. It usually follows by removing spaces 
 from the ``spinview`` display names. However, in the SpinView GUI you 
